@@ -12,6 +12,7 @@ brew install bensyverson/tap/peep
 brew install bensyverson/tap/bootstrap
 brew install bensyverson/tap/gbcli
 brew install bensyverson/tap/timetattle
+brew install bensyverson/tap/ldh
 ```
 
 | Formula | What it is |
@@ -25,6 +26,7 @@ brew install bensyverson/tap/timetattle
 | `bootstrap` | Sets up a Mac and a project for working with Claude Code or OpenCode; the setup installs it here itself once Homebrew is in. Pours a prebuilt bottle on Apple silicon (macOS 15+); elsewhere builds from source with Go. [Source](https://github.com/bensyverson/bootstrap) |
 | `gbcli` | A headless Game Boy emulator and build loop for agents making Game Boy games; installs RGBDS too. Pours a prebuilt bottle on Apple silicon (macOS 15+); elsewhere, Linux included, builds from source with Rust. [Source](https://github.com/bensyverson/gbcli) |
 | `timetattle` | Reconstructs when work happened, and for whom, from the traces it leaves. macOS only. Pours a prebuilt bottle on Apple silicon (macOS 15+); elsewhere builds from source with Go. [Source](https://github.com/bensyverson/timetattle) |
+| `ldh` | The LoadHigh toolchain: a high-level language for making Game Boy games; installs gbcli and RGBDS too. Pours a prebuilt bottle on Apple silicon (macOS 15+); elsewhere, Linux included, builds from source with Rust. [Source](https://github.com/bensyverson/loadhigh) |
 
 ## Releasing a new version
 
