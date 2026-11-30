@@ -18,6 +18,9 @@
 #                                              sign=developer-id uses the keychain's one
 #                                              Developer ID, keeping its name out of the repo
 #     notary_profile=notary                    and notarize it (notarytool store-credentials)
+#     assets=scripts/roms --out "$RELEASE_ASSETS"
+#                                              a command that writes more files for the tag's
+#                                              GitHub release (default: none; needs no bottle)
 #
 # With no version it releases what the source already says; with one it bumps the
 # source to it first. Every step checks whether it is already done, so a release that
@@ -33,10 +36,18 @@
 #     4. with bottle=yes: build the formula with --build-bottle, sign and notarize its
 #        code (with sign=), bottle it, upload the bottle to the tag's GitHub release and
 #        write the formula's bottle block, commit and push the tap (unless it has one)
-#     5. update Homebrew's copy of the tap, install or reinstall (a fresh install that must
+#     5. with assets=: run its command with bash in a fresh clone of the tag, then upload
+#        the files it wrote in the empty directory $RELEASE_ASSETS to the tag's GitHub
+#        release, skipping the names already there       (the command runs every time)
+#     6. update Homebrew's copy of the tap, install or reinstall (a fresh install that must
 #        pour the bottle, with bottle=yes), brew test and brew audit --strict, then
 #        check that each of its commands on PATH is Homebrew's copy, not an older build
 #                                                                 (always; --no-verify skips)
+#
+# The assets= command sees the tagged source alone: no uncommitted or later work, no
+# build output, and no checkouts beside it. Its failing, writing nothing or writing a
+# directory stops the release with nothing uploaded; rerun to resume. An uploaded file
+# is never replaced, though the command runs again on every release and recheck.
 #
 # A bottle is built on this machine but tagged for the formula's oldest macOS, its
 # depends_on macos:, so one bottle serves that release and every later one; the binary
@@ -79,7 +90,7 @@ while [[ $# -gt 0 ]]; do
             repo="$2"
             shift 2
             ;;
-        -h|--help) sed -n '2,56p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,67p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         -*) die 2 "unknown flag '$1' (try --help)" ;;
         *)
             [[ -z "$target" ]] || die 2 "one version only (got '$target' and '$1')"
@@ -99,7 +110,7 @@ repo="$(cd "$repo" && pwd -P)"
 
 conf="${repo}/scripts/release.conf"
 [[ -f "$conf" ]] || die 3 "no scripts/release.conf in ${repo} (see --help for its keys)"
-formula_name="" name="" version_file="" version_line="" version_also="" check="" bottle=no sign="" notary_profile=""
+formula_name="" name="" version_file="" version_line="" version_also="" check="" bottle=no sign="" notary_profile="" assets=""
 while IFS= read -r line || [[ -n "$line" ]]; do
     [[ -z "${line//[[:space:]]/}" || "$line" == \#* ]] && continue
     [[ "$line" == *=* ]] || die 3 "release.conf: '${line}' is not key=value"
@@ -115,6 +126,7 @@ while IFS= read -r line || [[ -n "$line" ]]; do
         bottle) bottle="$value" ;;
         sign) sign="$value" ;;
         notary_profile) notary_profile="$value" ;;
+        assets) assets="$value" ;;
         *) die 3 "release.conf: unknown key '${key}'" ;;
     esac
 done <"$conf"
@@ -168,8 +180,11 @@ formula_url="$(sed -n 's/^ *url "\(.*\)"$/\1/p' "$formula")"
 formula_version="$(sed -n 's|.*/v\([0-9][0-9.]*\)\.tar\.gz$|\1|p' <<<"$formula_url")"
 [[ -n "$source_version" ]] || die 3 "no line in ${version_file} reads: ${version_line}"
 [[ -n "$formula_version" ]] || die 3 "could not read the version from the formula's url"
+github_repo="$(sed -n 's|^https://github.com/\([^/]*/[^/]*\)/archive/.*|\1|p' <<<"$formula_url")"
+if [[ -n "$assets" ]]; then
+    [[ -n "$github_repo" ]] || die 3 "assets= needs the formula's url on github.com, to attach the files to its release"
+fi
 if $bottling; then
-    github_repo="$(sed -n 's|^https://github.com/\([^/]*/[^/]*\)/archive/.*|\1|p' <<<"$formula_url")"
     [[ -n "$github_repo" ]] || die 3 "bottle=yes needs the formula's url on github.com, to upload the bottle beside it"
     oldest_macos="$(sed -n 's/^ *depends_on macos: :\([a-z_]*\)$/\1/p' "$formula")"
     [[ -n "$oldest_macos" ]] ||
@@ -237,8 +252,12 @@ bottle_done=true
 $bottling && $formula_done && ! bottled && bottle_done=false
 $bottling && ! $formula_done && bottle_done=false
 
-if $tagged && $formula_done && $bottle_done; then
-    say "${target} is already released. To release a new version: scripts/release <version>"
+released=false
+$tagged && $formula_done && $bottle_done && released=true
+say_released() { say "${target} is already released. To release a new version: scripts/release <version>"; }
+# With assets=, only its command's output tells whether anything is left to attach.
+if $released && [[ -z "$assets" ]]; then
+    say_released
 fi
 
 if $dry_run; then
@@ -252,9 +271,24 @@ if $dry_run; then
         say "would build the ${bottle_tag} bottle of ${formula_ref}${sign:+, signed by ${sign}}${notary_profile:+ and notarized}"
         say "would upload it to ${github_repo}'s ${tag} release and write the formula's bottle block"
     fi
+    if [[ -n "$assets" ]]; then
+        say "would run: ${assets}"
+        say "would upload what it writes to ${github_repo}'s ${tag} release, skipping what is there"
+    fi
     $verify && say "would install ${formula_ref} through Homebrew, then brew test, brew audit and check PATH runs it"
     exit 0
 fi
+
+# The temporary files and directories to remove on the way out.
+scratch=()
+trap 'rm -rf ${scratch[@]+"${scratch[@]}"}' EXIT
+
+# ensure_release: creates the tag's GitHub release unless it has one.
+ensure_release() {
+    gh release view "$tag" --repo "$github_repo" >/dev/null 2>&1 ||
+        gh release create "$tag" --repo "$github_repo" --verify-tag --title "${name} ${target}" --generate-notes ||
+        die 5 "could not create the ${tag} release on ${github_repo}"
+}
 
 # --- 1. Bump, check, commit -----------------------------------------------------------
 
@@ -321,7 +355,7 @@ if ! $formula_done; then
     url="${formula_url/\/v${formula_version}.tar.gz//${tag}.tar.gz}"
     say "Hashing ${url}"
     tarball="$(mktemp "${TMPDIR:-/tmp}/${formula_name}-release.XXXXXX")"
-    trap 'rm -f "$tarball"' EXIT
+    scratch+=("$tarball")
     # GitHub can take a moment to serve the archive of a tag it has just received.
     for attempt in 1 2 3 4 5; do
         curl -fsSL -o "$tarball" "$url" && break
@@ -386,7 +420,7 @@ if ! $bottle_done; then
     keg="$(brew --cellar "$formula_ref")/${target}"
     [[ -d "$keg" ]] || die 5 "no keg at ${keg} after the build"
     work_dir="$(mktemp -d "${TMPDIR:-/tmp}/${formula_name}-bottle.XXXXXX")"
-    trap 'rm -rf "$work_dir" "${tarball:-}"' EXIT
+    scratch+=("$work_dir")
 
     if [[ -n "$sign" ]]; then
         code=()
@@ -432,10 +466,7 @@ if ! $bottle_done; then
     esac
 
     say "Uploading $(basename "$asset") to ${github_repo}'s ${tag} release"
-    if ! gh release view "$tag" --repo "$github_repo" >/dev/null 2>&1; then
-        gh release create "$tag" --repo "$github_repo" --verify-tag --title "${name} ${target}" --generate-notes ||
-            die 5 "could not create the ${tag} release on ${github_repo}"
-    fi
+    ensure_release
     gh release upload "$tag" "$asset" --repo "$github_repo" --clobber || die 5 "could not upload the bottle"
 
     # The bottle block replaces any older one and follows head, or license without it.
@@ -466,7 +497,52 @@ if ! $bottle_done; then
     brew_tap_synced=false
 fi
 
-# --- 5. Check it the way a user gets it -----------------------------------------------
+# --- 5. Attach the assets -------------------------------------------------------------
+
+if [[ -n "$assets" ]]; then
+    assets_dir="$(mktemp -d "${TMPDIR:-/tmp}/${formula_name}-assets.XXXXXX")"
+    scratch+=("$assets_dir")
+    src="${assets_dir}/source"
+    out="${assets_dir}/out"
+    mkdir "$out"
+    git -C "$repo" rev-parse -q --verify "refs/tags/${tag}" >/dev/null ||
+        git -C "$repo" fetch -q origin "refs/tags/${tag}:refs/tags/${tag}" ||
+        die 5 "could not fetch ${tag}"
+    git clone -q --no-checkout "$repo" "$src" &&
+        git -C "$src" checkout -q --detach "refs/tags/${tag}" ||
+        die 5 "could not check out ${tag} to build its assets"
+    say "Building ${tag}'s release assets: ${assets}"
+    (cd "$src" && RELEASE_ASSETS="$out" bash -c "$assets") ||
+        die 5 "the assets command failed (${assets}); nothing was uploaded; rerun scripts/release to resume"
+    files=()
+    for f in "$out"/*; do
+        [[ -e "$f" ]] || continue
+        [[ -f "$f" ]] || die 5 "the assets command wrote $(basename "$f"), which is not a file; nothing was uploaded"
+        files+=("$f")
+    done
+    [[ ${#files[@]} -gt 0 ]] ||
+        die 5 "the assets command wrote nothing in \$RELEASE_ASSETS (${assets}); nothing was uploaded"
+
+    ensure_release
+    # An asset whose upload broke off is listed in another state, and is sent again.
+    present="$(gh release view "$tag" --repo "$github_repo" --json assets \
+        --jq '.assets[] | select(.state == "uploaded") | .name')" ||
+        die 5 "could not list the ${tag} release's assets"
+    missing=()
+    for f in "${files[@]}"; do
+        grep -qxF -- "$(basename "$f")" <<<"$present" || missing+=("$f")
+    done
+    if [[ ${#missing[@]} -gt 0 ]]; then
+        say "Uploading ${#missing[@]} of ${#files[@]} asset(s) to ${github_repo}'s ${tag} release"
+        gh release upload "$tag" "${missing[@]}" --repo "$github_repo" --clobber ||
+            die 5 "could not upload the assets; rerun scripts/release to resume"
+    else
+        say "All ${#files[@]} asset(s) are already on ${github_repo}'s ${tag} release"
+        if $released; then say_released; fi
+    fi
+fi
+
+# --- 6. Check it the way a user gets it -----------------------------------------------
 
 $verify || exit 0
 say "Checking ${formula_ref} through Homebrew"

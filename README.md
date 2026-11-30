@@ -36,7 +36,7 @@ scripts/release              # publish whatever the source already says
 scripts/release --dry-run    # print the plan, change nothing
 ```
 
-A tool whose `scripts/release.conf` says `bottle=yes` also gets a prebuilt bottle, uploaded to its GitHub release, optionally signed (`sign=`) and notarized (`notary_profile=`).
+A tool whose `scripts/release.conf` says `bottle=yes` also gets a prebuilt bottle, uploaded to its GitHub release, optionally signed (`sign=`) and notarized (`notary_profile=`). One with `assets=<command>` also gets the files that command writes into `$RELEASE_ASSETS`, built from the tag and attached to the same GitHub release, with or without a bottle.
 
 Each step is skipped when already done, so a release that stopped halfway resumes by running it again. See `scripts/release --help` for the details.
 

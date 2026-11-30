@@ -8,7 +8,7 @@
 # release can be found in: nothing done, bumped and pushed but untagged, tagged but the
 # formula stale, fully released — plus the refusals (bad version, dirty tree, conflicting
 # tag, failing check, a missing or broken release.conf) and a dry run that touches
-# nothing. Exits non-zero on the first failed assertion.
+# nothing, and the bottle and assets= steps with a stub `gh`. Exits non-zero on the first failed assertion.
 #
 # Runs sandboxed: it needs git, and nothing from the network.
 set -euo pipefail
@@ -73,11 +73,37 @@ case "$1" in
     info) printf '{"formulae":[{"installed":[{"poured_from_bottle":%s}]}]}' "${STUB_POURED:-true}" ;;
 esac
 EOF
-# gh release view succeeds only when STUB_GH_RELEASE says the release exists.
+# gh release view succeeds only when STUB_GH_RELEASE says the release exists, or this
+# run created it; with --json it prints STUB_GH_ASSETS, as --jq would name the assets.
+# gh release upload records each file's name and first line in STUB_UPLOADS.
 cat >"${stubs}/gh" <<'EOF'
 #!/usr/bin/env bash
 echo "gh $*" >>"$STUB_LOG"
-[[ "$1 $2" != "release view" || -n "${STUB_GH_RELEASE:-}" ]]
+case "$1 $2" in
+    "release view")
+        [[ -n "${STUB_GH_RELEASE:-}" || -f "${STUB_LOG}.created" ]] || exit 1
+        [[ "$*" != *--json* ]] || printf '%s\n' "${STUB_GH_ASSETS:-}"
+        ;;
+    "release create") : >"${STUB_LOG}.created" ;;
+    "release upload")
+        shift 3
+        while [[ $# -gt 0 && "$1" != --* ]]; do
+            echo "$(basename "$1"): $(head -1 "$1")" >>"${STUB_LOG}.uploads"
+            shift
+        done
+        exit "${STUB_GH_UPLOAD_EXIT:-0}"
+        ;;
+esac
+EOF
+# An assets= command: writes STUB_ASSET_NAMES into $RELEASE_ASSETS, each holding the
+# source file of the directory it runs in, so a test can tell which source it saw.
+cat >"${stubs}/stub-assets" <<'EOF'
+#!/usr/bin/env bash
+echo "assets $* in $(pwd -P)" >>"$STUB_LOG"
+for f in ${STUB_ASSET_NAMES-one.gb two.gb}; do
+    grep -h 'version = ' Sources/version.go | tail -1 | sed 's/^ *//' >"${RELEASE_ASSETS}/$f"
+done
+exit "${STUB_ASSETS_EXIT:-0}"
 EOF
 cat >"${stubs}/codesign" <<'EOF'
 #!/usr/bin/env bash
@@ -171,6 +197,7 @@ EOF
     unset STUB_SHADOW STUB_OFF_PATH
     unset STUB_CHECK_EXIT STUB_CHECK_WRITES STUB_BREW_INSTALLED STUB_BOTTLE_CELLAR STUB_POURED STUB_GH_RELEASE
     unset STUB_AUTHORITY STUB_NOTARY_STATUS STUB_IDENTITIES
+    unset STUB_GH_ASSETS STUB_GH_UPLOAD_EXIT STUB_ASSET_NAMES STUB_ASSETS_EXIT
 }
 
 write_version() {
@@ -350,6 +377,7 @@ grep -qF '"9.9.9"' "${wc}/${version_file}" || fail "the bump touched a line that
     fail "bump not pushed"
 assert_log "check --all"
 assert_released 0.1.1
+refute_log "gh "
 
 case_name="full release of a Swift-style version line"
 version_file="Sources/Version.swift"
@@ -699,5 +727,146 @@ export STUB_SHADOW="${work}/case/gobin"
 mkdir -p "$STUB_SHADOW"
 cp /usr/bin/true "${STUB_SHADOW}/demo"
 release 0 0.1.1 --no-verify
+
+# --- assets=: more files for the tag's GitHub release ------------------------------------
+
+uploads() { cat "${STUB_LOG}.uploads" 2>/dev/null || true; }
+assert_uploaded() { uploads | grep -qxF -- "$1" || fail "not uploaded: $1 (uploads: $(uploads | tr '\n' ';'))"; }
+refute_uploaded() { ! uploads | grep -qF -- "$1" || fail "uploaded: $1"; }
+assets_conf='assets=stub-assets --into "$RELEASE_ASSETS"'
+
+case_name="assets: --help documents the key"
+status=0
+"$release_src" --help >"${work}/out" 2>&1 || status=$?
+[[ "$status" == 0 ]] || fail "exit ${status}, expected 0"
+assert_out "assets="
+assert_out "RELEASE_ASSETS"
+assert_out "Needs the Bash sandbox disabled"
+! grep -qF "set -euo" "${work}/out" || fail "help runs past the header"
+
+case_name="assets: a full release uploads what the command writes, without a bottle"
+conf_extra="$assets_conf"
+setup 0.1.0
+release 0 0.1.1
+assert_released 0.1.1
+assert_log "assets --into /"
+! grep -F "assets --into" "$STUB_LOG" | grep -qF " in $(cd "$wc" && pwd -P)" ||
+    fail "ran in the checkout, not a copy of the tag"
+assert_log "gh release create v0.1.1 --repo bensyverson/demo --verify-tag --title Demo 0.1.1 --generate-notes"
+assert_log "gh release view v0.1.1 --repo bensyverson/demo --json assets"
+assert_log "gh release upload v0.1.1 "
+assert_log "/one.gb "
+assert_uploaded 'one.gb: const version = "0.1.1"'
+assert_uploaded 'two.gb: const version = "0.1.1"'
+refute_log "brew bottle"
+! remote_formula | grep -qF "bottle do" || fail "assets= wrote a bottle block"
+
+case_name="assets: a rerun with everything attached uploads nothing"
+conf_extra="$assets_conf"
+setup 0.1.0
+export STUB_GH_RELEASE=1 STUB_GH_ASSETS=$'one.gb\ntwo.gb'
+release 0
+refute_log "gh release upload"
+refute_log "gh release create"
+assert_out "already released"
+assert_log "brew test bensyverson/tap/demo"
+
+case_name="assets: a half-attached release gets only what is missing"
+conf_extra="$assets_conf"
+setup 0.1.0
+export STUB_GH_RELEASE=1 STUB_GH_ASSETS=$'one.gb\ndemo-0.1.0.arm64_sequoia.bottle.tar.gz'
+release 0
+assert_uploaded 'two.gb: const version = "0.1.0"'
+refute_uploaded "one.gb"
+! grep -qF "already released" "${work}/out" || fail "called a release missing an asset released"
+
+case_name="assets: built from the tag, not from later or uncommitted work"
+conf_extra="$assets_conf"
+setup 0.1.1
+git -C "$wc" tag -a v0.1.1 -m "Demo 0.1.1"
+git -C "$wc" push -q origin v0.1.1
+echo '// later: version = "later"' >>"${wc}/${version_file}"
+git -C "$wc" commit -q -am "Later work"
+git -C "$wc" push -q origin main
+echo '// dirty: version = "dirty"' >>"${wc}/${version_file}"
+release 0
+assert_uploaded 'one.gb: const version = "0.1.1"'
+git -C "$wc" checkout -q -- "$version_file"
+
+case_name="assets: a tag only origin has is fetched"
+conf_extra="$assets_conf"
+setup 0.1.0
+git -C "$wc" tag -d v0.1.0 >/dev/null
+git -C "$wc" config remote.origin.tagOpt --no-tags
+release 0
+assert_uploaded 'one.gb: const version = "0.1.0"'
+
+case_name="assets: a failing command uploads nothing, and a rerun resumes"
+conf_extra="$assets_conf"
+setup 0.1.0
+export STUB_ASSETS_EXIT=1
+release 5 0.1.1
+assert_out "assets"
+assert_out "stub-assets"
+refute_log "gh release create"
+refute_log "gh release upload"
+refute_log "brew test"
+unset STUB_ASSETS_EXIT
+release 0
+assert_uploaded 'one.gb: const version = "0.1.1"'
+assert_released 0.1.1
+
+case_name="assets: a command that writes nothing fails"
+conf_extra="$assets_conf"
+setup 0.1.0
+export STUB_ASSET_NAMES=""
+release 5
+assert_out "wrote nothing"
+refute_log "gh release upload"
+refute_log "gh release create"
+
+case_name="assets: a directory among the files fails"
+conf_extra='assets=mkdir "$RELEASE_ASSETS/sub" && stub-assets'
+setup 0.1.0
+release 5
+assert_out "sub"
+refute_log "gh release upload"
+
+case_name="assets: a failed upload fails the release"
+conf_extra="$assets_conf"
+setup 0.1.0
+export STUB_GH_UPLOAD_EXIT=1
+release 5
+assert_out "could not upload"
+refute_log "brew test"
+
+case_name="assets: the dry run names the command and runs nothing"
+conf_extra="$assets_conf"
+setup 0.1.0
+release 0 0.1.1 --dry-run
+assert_out 'would run: stub-assets --into "$RELEASE_ASSETS"'
+assert_out "v0.1.1 release"
+refute_log "assets"
+refute_log "gh"
+
+case_name="assets: beside a bottle, one GitHub release takes both"
+conf_extra=$'bottle=yes\n'"$assets_conf"
+setup 0.1.0
+release 0
+assert_bottled 0.1.0
+assert_uploaded 'one.gb: const version = "0.1.0"'
+[[ "$(grep -c 'gh release create' "$STUB_LOG")" == 1 ]] || fail "created the release more than once"
+
+case_name="assets: needs the formula's url on github.com"
+conf_extra="$assets_conf"
+setup 0.1.0
+sed -i.bak 's|https://github.com/|https://example.com/|' "${tap}/Formula/demo.rb"
+rm "${tap}/Formula/demo.rb.bak"
+git -C "$tap" commit -q -am "Moves off GitHub"
+git -C "$tap" push -q origin main
+release 3
+assert_out "github.com"
+refute_log "assets"
+conf_extra=""
 
 echo "PASS: scripts/release"
