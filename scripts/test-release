@@ -8,7 +8,8 @@
 # release can be found in: nothing done, bumped and pushed but untagged, tagged but the
 # formula stale, fully released — plus the refusals (bad version, dirty tree, conflicting
 # tag, failing check, a missing or broken release.conf) and a dry run that touches
-# nothing, and the bottle and assets= steps with a stub `gh`. Exits non-zero on the first failed assertion.
+# nothing, the bottle and assets= steps with a stub `gh`, and the retry of a tap push the
+# remote refused. Exits non-zero on the first failed assertion.
 #
 # Runs sandboxed: it needs git, and nothing from the network.
 set -euo pipefail
@@ -868,5 +869,116 @@ release 3
 assert_out "github.com"
 refute_log "assets"
 conf_extra=""
+
+# --- A tap push that failed is retried ----------------------------------------------------
+
+# reject_pushes <subject prefix>: the tap's remote refuses a push whose tip says it.
+reject_pushes() {
+    cat >"${work}/case/tap.git/hooks/pre-receive" <<EOF
+#!/usr/bin/env bash
+while read -r _ new _; do
+    [[ "\$(git log -1 --format=%s "\$new")" != "$1"* ]] || exit 1
+done
+EOF
+    chmod +x "${work}/case/tap.git/hooks/pre-receive"
+}
+accept_pushes() { rm "${work}/case/tap.git/hooks/pre-receive"; }
+tap_ahead() { git -C "$tap" rev-list --count origin/main..HEAD; }
+# note_tap <file>: an unpushed tap commit that is not about the demo formula.
+note_tap() {
+    echo "other work" >"${tap}/$1"
+    git -C "$tap" add "$1"
+    git -C "$tap" commit -q -m "Adds $1"
+}
+
+case_name="tap push: a formula push that failed is pushed by the rerun"
+setup 0.1.0
+reject_pushes "Bumps demo"
+release 5 0.1.1
+assert_out "could not push the tap"
+accept_pushes
+: >"$STUB_LOG"
+release 0
+assert_released 0.1.1
+[[ "$(tap_ahead)" == 0 ]] || fail "the tap is still ahead of origin"
+! grep -qF "already released" "${work}/out" || fail "called an unpushed formula released"
+refute_log "curl"
+
+case_name="tap push: the formula is pushed before its bottle is built"
+conf_extra="bottle=yes"
+setup 0.1.0
+formula_pushed_first="${work}/case/pushed-first"
+reject_pushes "Bumps demo"
+release 5 0.1.1
+accept_pushes
+cat >"${work}/case/tap.git/hooks/post-receive" <<EOF
+#!/usr/bin/env bash
+grep -q "brew install --build-bottle" "$STUB_LOG" || : >>"$formula_pushed_first"
+EOF
+chmod +x "${work}/case/tap.git/hooks/post-receive"
+: >"$STUB_LOG"
+release 0
+[[ -f "$formula_pushed_first" ]] || fail "built the bottle before Homebrew could see the formula"
+assert_bottled 0.1.1
+conf_extra=""
+
+case_name="tap push: a bottle push that failed is pushed by the rerun"
+conf_extra="bottle=yes"
+setup 0.1.0
+reject_pushes "Bottles demo"
+release 5 0.1.1
+assert_out "could not push the tap"
+! remote_formula | grep -qF "bottle do" || fail "the rejected push reached the remote"
+accept_pushes
+: >"$STUB_LOG"
+release 0
+remote_formula | grep -qF "root_url \"$(bottle_url 0.1.1)\"" || fail "the bottle block never reached origin"
+[[ "$(tap_ahead)" == 0 ]] || fail "the tap is still ahead of origin"
+! grep -qF "already released" "${work}/out" || fail "called an unpushed bottle released"
+refute_log "brew bottle"
+refute_log "gh release upload"
+assert_log "brew test bensyverson/tap/demo"
+conf_extra=""
+
+case_name="tap push: a failing retry stops before the Homebrew check"
+setup 0.1.0
+reject_pushes "Bumps demo"
+release 5 0.1.1
+: >"$STUB_LOG"
+release 5
+assert_out "could not push the tap"
+refute_log "brew test"
+
+case_name="tap push: the dry run names the retry and pushes nothing"
+setup 0.1.0
+reject_pushes "Bumps demo"
+release 5 0.1.1
+accept_pushes
+release 0 --dry-run
+assert_out "would push the tap"
+assert_out "Formula/demo.rb"
+[[ "$(tap_ahead)" == 1 ]] || fail "the dry run pushed"
+
+case_name="tap push: other commits go along with a retried formula, and are named"
+setup 0.1.0
+note_tap BEFORE
+reject_pushes "Bumps demo"
+release 5 0.1.1
+note_tap AFTER
+accept_pushes
+release 0
+assert_out "Adds BEFORE"
+assert_out "Adds AFTER"
+[[ "$(tap_ahead)" == 0 ]] || fail "the tap is still ahead of origin"
+
+case_name="tap push: commits about other files alone are left unpushed"
+setup 0.1.0
+release 0 0.1.1
+note_tap OTHER
+release 0
+assert_out "already released"
+[[ "$(tap_ahead)" == 1 ]] || fail "pushed a commit that is not this formula's"
+release 0 --dry-run
+! grep -qF "would push the tap" "${work}/out" || fail "the dry run plans a push"
 
 echo "PASS: scripts/release"

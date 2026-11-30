@@ -56,6 +56,12 @@
 # Homebrew does not quarantine a formula's downloads, so signing is optional: it is for
 # anyone who takes the binary out of the bottle by hand.
 #
+# A tap push that failed is retried before anything reads the tap again: when the
+# formula is at the version and origin lacks a commit touching Formula/<formula>.rb (a
+# hand edit too), main is pushed. A branch push carries its history, so every other
+# commit the tap is ahead by goes with it, each one named first. A tap ahead only by
+# commits about other files is left alone.
+#
 # Both repos must be on main and not behind origin, and clean (the tool's only until
 # its tag is pushed, as later steps just read it). The tool is the checkout
 # holding the current directory, or --repo; the tap is the one holding this script.
@@ -90,7 +96,7 @@ while [[ $# -gt 0 ]]; do
             repo="$2"
             shift 2
             ;;
-        -h|--help) sed -n '2,67p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,73p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         -*) die 2 "unknown flag '$1' (try --help)" ;;
         *)
             [[ -z "$target" ]] || die 2 "one version only (got '$target' and '$1')"
@@ -252,8 +258,16 @@ bottle_done=true
 $bottling && $formula_done && ! bottled && bottle_done=false
 $bottling && ! $formula_done && bottle_done=false
 
+# A push that failed left the formula's commit in this clone alone, while Homebrew reads
+# origin, which was just fetched and is an ancestor of HEAD.
+unpushed=false
+if $formula_done && [[ -n "$(git -C "$tap" rev-list origin/main..HEAD -- "Formula/${formula_name}.rb")" ]]; then
+    unpushed=true
+fi
+tap_commits_ahead() { git -C "$tap" log --reverse --format='      %h %s' origin/main..HEAD; }
+
 released=false
-$tagged && $formula_done && $bottle_done && released=true
+$tagged && $formula_done && $bottle_done && ! $unpushed && released=true
 say_released() { say "${target} is already released. To release a new version: scripts/release <version>"; }
 # With assets=, only its command's output tells whether anything is left to attach.
 if $released && [[ -z "$assets" ]]; then
@@ -267,6 +281,10 @@ if $dry_run; then
         say "would push main, then tag ${tag} and push it"
     fi
     $formula_done || say "would point ${formula} at ${tag}, with the tarball's sha256, and push the tap"
+    if $unpushed; then
+        say "would push the tap, whose commit of Formula/${formula_name}.rb origin lacks, with all it is ahead by:"
+        tap_commits_ahead
+    fi
     if ! $bottle_done; then
         say "would build the ${bottle_tag} bottle of ${formula_ref}${sign:+, signed by ${sign}}${notary_profile:+ and notarized}"
         say "would upload it to ${github_repo}'s ${tag} release and write the formula's bottle block"
@@ -380,6 +398,12 @@ if ! $formula_done; then
 
     say "Pushing the formula at ${tag}"
     git -C "$tap" commit -q -m "Bumps ${formula_name} to ${target}" -- "Formula/${formula_name}.rb"
+    git -C "$tap" push -q origin main || die 5 "could not push the tap; rerun scripts/release to resume"
+fi
+
+if $unpushed; then
+    say "Pushing the tap, whose commit of Formula/${formula_name}.rb origin lacks, with all it is ahead by:"
+    tap_commits_ahead
     git -C "$tap" push -q origin main || die 5 "could not push the tap; rerun scripts/release to resume"
 fi
 
