@@ -1,15 +1,10 @@
 class Woodcase < Formula
   desc "Read, edit, render and generate code from Pen .pen design files"
   homepage "https://github.com/bensyverson/woodcase"
-  url "https://github.com/bensyverson/woodcase/archive/refs/tags/v0.1.5.tar.gz"
-  sha256 "eafd6c3fd1deb21c9b265dfa2c93ca857defca914cb3d449ffaed4cce4a2762f"
+  url "https://github.com/bensyverson/woodcase/archive/refs/tags/v0.2.0.tar.gz"
+  sha256 "6f90731da5149430ec16c54258d5f595908ff86e02efc9e682994c3e213da1f7"
   license "MIT"
   head "https://github.com/bensyverson/woodcase.git", branch: "main"
-
-  bottle do
-    root_url "https://github.com/bensyverson/woodcase/releases/download/v0.1.5"
-    sha256 cellar: :any_skip_relocation, arm64_sequoia: "347f1f2a6a60f87ab51a7293f088ce081bde7b7e89d30bacce2efb793af9b459"
-  end
 
   depends_on xcode: ["26.0", :build]
   depends_on macos: :sequoia
