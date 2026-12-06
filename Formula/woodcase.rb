@@ -6,6 +6,11 @@ class Woodcase < Formula
   license "MIT"
   head "https://github.com/bensyverson/woodcase.git", branch: "main"
 
+  bottle do
+    root_url "https://github.com/bensyverson/woodcase/releases/download/v0.2.0"
+    sha256 cellar: :any_skip_relocation, arm64_sequoia: "919d9cb28ea3128b46f6880613104b7a522bb79053f285952c195202ade5b72b"
+  end
+
   depends_on xcode: ["26.0", :build]
   depends_on macos: :sequoia
 
