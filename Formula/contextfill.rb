@@ -6,6 +6,11 @@ class Contextfill < Formula
   license "MIT"
   head "https://github.com/bensyverson/contextfill.git", branch: "main"
 
+  bottle do
+    root_url "https://github.com/bensyverson/contextfill/releases/download/v0.3.0"
+    sha256 cellar: :any_skip_relocation, arm64_sequoia: "c69e41bd809f413272e0d7cbb3be8c199ef9de0b3e670ce92cd77a0d090966a5"
+  end
+
   depends_on "go" => :build
   depends_on macos: :sequoia
 
