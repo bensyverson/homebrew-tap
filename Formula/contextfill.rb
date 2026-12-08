@@ -1,15 +1,10 @@
 class Contextfill < Formula
   desc "Report how full a Claude Code or OpenCode session's context window is"
   homepage "https://github.com/bensyverson/contextfill"
-  url "https://github.com/bensyverson/contextfill/archive/refs/tags/v0.2.0.tar.gz"
-  sha256 "5c73759c4a5f1e5fe171768298759ea2aed40966e621ac3a3cf0296b516155bc"
+  url "https://github.com/bensyverson/contextfill/archive/refs/tags/v0.3.0.tar.gz"
+  sha256 "28d77fc1e562be19700247033ae9451b0b6944d542e701a1b160fd7a0dd8e53f"
   license "MIT"
   head "https://github.com/bensyverson/contextfill.git", branch: "main"
-
-  bottle do
-    root_url "https://github.com/bensyverson/contextfill/releases/download/v0.2.0"
-    sha256 cellar: :any_skip_relocation, arm64_sequoia: "77effb56e1773cece55c6584483c2cbcc2e163cd7bd88fb9a31b0dc34141824c"
-  end
 
   depends_on "go" => :build
   depends_on macos: :sequoia
