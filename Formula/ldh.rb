@@ -6,6 +6,11 @@ class Ldh < Formula
   license "MIT"
   head "https://github.com/bensyverson/loadhigh.git", branch: "main"
 
+  bottle do
+    root_url "https://github.com/bensyverson/loadhigh/releases/download/v0.2.0"
+    sha256 cellar: :any_skip_relocation, arm64_sequoia: "b7b6a45315e6eca61987e7e2ab8047c85517e5c017f2459558196a2cbf7a58be"
+  end
+
   depends_on "rust" => :build
   depends_on "bensyverson/tap/gbcli"
 
