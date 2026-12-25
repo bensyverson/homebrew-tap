@@ -1,15 +1,10 @@
 class Ldh < Formula
   desc "High-level language and compiler for making Game Boy games"
   homepage "https://github.com/bensyverson/loadhigh"
-  url "https://github.com/bensyverson/loadhigh/archive/refs/tags/v0.1.1.tar.gz"
-  sha256 "b4fb9302660f881663412877332c405825310f50c9974ff7c66c902514a223d0"
+  url "https://github.com/bensyverson/loadhigh/archive/refs/tags/v0.2.0.tar.gz"
+  sha256 "6790f840a4e311c9dd278b6f0df47c8e3db1ddc5fd7822d674533dd7424d62e0"
   license "MIT"
   head "https://github.com/bensyverson/loadhigh.git", branch: "main"
-
-  bottle do
-    root_url "https://github.com/bensyverson/loadhigh/releases/download/v0.1.1"
-    sha256 cellar: :any_skip_relocation, arm64_sequoia: "8a9d738690d24cbeabbe750a0a8f290e40dd209bf6ea4b658274681c6ab4a50d"
-  end
 
   depends_on "rust" => :build
   depends_on "bensyverson/tap/gbcli"
