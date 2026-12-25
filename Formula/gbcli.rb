@@ -6,6 +6,11 @@ class Gbcli < Formula
   license "MIT"
   head "https://github.com/bensyverson/gbcli.git", branch: "main"
 
+  bottle do
+    root_url "https://github.com/bensyverson/gbcli/releases/download/v0.3.0"
+    sha256 cellar: :any_skip_relocation, arm64_sequoia: "758eb00724f7e5c4c0fecdae540b31ffc5ef40c7338348188842f0256e921742"
+  end
+
   depends_on "rust" => :build
   depends_on "rgbds"
 
